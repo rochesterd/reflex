@@ -1,0 +1,79 @@
+diff --git a/Source/UnityCaptureFilter.cpp b/Source/UnityCaptureFilter.cpp
+index cef64c3..4de5ab1 100644
+--- a/Source/UnityCaptureFilter.cpp
++++ b/Source/UnityCaptureFilter.cpp
+@@ -104,6 +104,7 @@ public:
+ 	{
+ 		m_llFrame = m_llFrameMissCount = 0;
+ 		m_prevStartTime = 0;
++		m_bStamped = false;
+ 		m_avgTimePerFrame = 10000000 / 30;
+ 		m_pReceiver = new SharedImageMemory(CapNum);
+ 		m_iUnscaledBufSize = 0;
+@@ -125,20 +126,19 @@ private:
+ 		HRESULT hr;
+ 		BYTE* pBuf;
+ 		VIDEOINFO *pvi = (VIDEOINFO*)m_mt.Format();
+-		REFERENCE_TIME startTime = m_prevStartTime, endTime = startTime + m_avgTimePerFrame;
+ 		LONGLONG mtStart = m_llFrame, mtEnd = mtStart + 1;
+-		m_prevStartTime = endTime;
+ 		m_llFrame = mtEnd;
+ 		UCASSERT(pSamp->GetSize() == pvi->bmiHeader.biSizeImage);
+ 		UCASSERT(DIBSIZE(pvi->bmiHeader) == pvi->bmiHeader.biSizeImage);
+ 
+ 		if (FAILED(hr = pSamp->GetPointer(&pBuf))) return hr;
+ 		if (FAILED(hr = pSamp->SetActualDataLength(pvi->bmiHeader.biSizeImage))) return hr;
+-		if (FAILED(hr = pSamp->SetTime(&startTime, &endTime))) return hr;
+ 		if (FAILED(hr = pSamp->SetMediaTime(&mtStart, &mtEnd))) return hr;
+ 
+ 		ProcessState State = { pBuf, pvi->bmiHeader.biWidth, pvi->bmiHeader.biHeight, pvi->bmiHeader.biBitCount / 8, this };
+-		switch (m_pReceiver->Receive((SharedImageMemory::ReceiveCallbackFunc)ProcessImage, &State))
++		SharedImageMemory::EReceiveResult Received = m_pReceiver->Receive((SharedImageMemory::ReceiveCallbackFunc)ProcessImage, &State);
++		if (FAILED(hr = StampSample(pSamp))) return hr;
++		switch (Received)
+ 		{
+ 			case SharedImageMemory::RECEIVERES_CAPTUREINACTIVE:{
+ 				//Show color pattern indicating that Unity is not sending frame data yet
+@@ -164,6 +164,34 @@ private:
+ 		return S_OK;
+ 	}
+ 
++	//Reflex patch: stamp a sample with the graph's stream time at the moment its frame
++	//arrived, the clock a capture graph's audio is stamped on, as a webcam's driver does.
++	//Upstream counted frames instead (n * AvgTimePerFrame from 0 at the first sample, never
++	//reset between runs), which put the picture a different distance from the sound in each
++	//recording and let it drift within one. Without a running graph and a clock there is no
++	//stream time to give, so the sample is stamped as upstream did: one frame after the last.
++	HRESULT StampSample(IMediaSample *pSamp)
++	{
++		FILTER_STATE State = State_Stopped;
++		CRefTime Now;
++		HRESULT hrTime = E_FAIL;
++		if (SUCCEEDED(m_pFilter->GetState(0, &State)) && State == State_Running) hrTime = m_pFilter->StreamTime(Now);
++		REFERENCE_TIME startTime = SUCCEEDED(hrTime) ? (REFERENCE_TIME)Now : (m_bStamped ? m_prevStartTime + m_avgTimePerFrame : 0);
++		bool Clamped = (m_bStamped && startTime <= m_prevStartTime);
++		if (Clamped) startTime = m_prevStartTime + 1; //never step backwards
++		REFERENCE_TIME endTime = startTime + m_avgTimePerFrame;
++		m_prevStartTime = startTime;
++		m_bStamped = true;
++		return pSamp->SetTime(&startTime, &endTime);
++	}
++
++	HRESULT OnThreadCreate() override
++	{
++		m_bStamped = false; //each run starts its own timeline
++		return NOERROR;
++	}
++
++
+ 	struct ProcessJob
+ 	{
+ 		enum EType { JOB_NONE, JOB_RGBA8toBGR8, JOB_RGBA8toBGRA8, JOB_RGBA16toBGR8, JOB_RGBA16toBGRA8, JOB_BGR_RESIZE_LINEAR, JOB_BGRA_RESIZE_LINEAR, JOB_BGR_MIRROR_HORIZONTAL, JOB_BGRA_MIRROR_HORIZONTAL } Type;
+@@ -890,6 +918,7 @@ private:
+ 	CMediaType m_mt;
+ 	LONGLONG m_llFrame, m_llFrameMissCount, m_llFrameMissMax;
+ 	REFERENCE_TIME m_prevStartTime;
++	bool m_bStamped;
+ 	REFERENCE_TIME m_avgTimePerFrame;
+ 	SharedImageMemory* m_pReceiver;
+ 	ProcessWorkers m_ProcessWorkers;

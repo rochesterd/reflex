@@ -5850,3 +5850,59 @@ ones most likely to stop the stream. The probe was throwaway; its
 method above is enough to redo it.
 
 ---
+
+## 2026-12-17 — Stream mode's camera filter, patched: frames stamped with the time they arrive
+
+**Found:** clap tests in Panopto's Windows recorder (the app, not the
+browser), stream mode, the C615 webcam and its microphone. With the webcam
+picked directly in Panopto the sound was a steady ~60–80 ms early, which
+is normal. Through Unity Capture it was late, and by a different amount
+in each recording: ~160 ms, ~115 ms, and in a third recording ~15 ms at
+3 minutes. A fixed audio delay can't correct an offset that moves.
+
+**Cause:** upstream Unity Capture's `FillBuffer` stamps a sample before
+its frame arrives, as `n × AvgTimePerFrame` counted from 0, and never
+resets the count between runs. The audio is stamped with the graph's
+clock. So the picture's place on the timeline depends on when the
+graph started and how frames arrived, not on when they were seen.
+
+**Decision:** Reflex ships a patched build. `packaging/unitycapture/`
+holds `stream_time.patch` (against pinned upstream commit `3ed54c3`) and
+`build_filter.ps1`, which writes the DLL and an MIT notice into
+`vendor/unitycapture/` (PACKAGING.md 2c). A sample is stamped after its
+frame arrives with the graph's stream time, the clock a webcam's
+driver uses, and the timeline starts fresh each run. Without a running
+graph and a clock there is no stream time, so it falls back to upstream's
+counting. A first build sent those samples untimed instead, and the
+picture froze when Panopto started recording: a log of every stamp
+showed the recorder briefly pausing the graph before it runs.
+
+**Measured after:** a 3½-minute Panopto recording. The filter's stamps
+tracked the clock to within 2 ms throughout, and the sound was ~45–75 ms
+early at the start and ~25–55 ms early at the end, the same within one
+frame. That is the webcam's behaviour.
+
+**Not built: correcting the remaining ~50 ms.** Delaying the microphone
+to match the picture was built and dropped. Panopto would have to take
+the delayed sound from a virtual audio cable, a kernel driver Reflex
+can't sign (the 2026-09-09 entries) and VB-CABLE's redistribution needs
+a licence. A steady 50 ms early is at the edge of noticeable, record mode
+is in sync, and the 2026-09-18 audio entry stands: stream mode's sound is
+Panopto's.
+
+**Where the picture's delay comes from** (flip and clap tests, same
+session): the C615 itself takes ~70–90 ms from light to grab (a monitor
+flip test measured ~100–110 ms against the screen, in any format or
+buffer setting); the Keeler BIO ~105 ms, ~25 ms more than the webcam,
+with `_to_bgr8` at ~9 ms and no backlog. Reflex's grab-to-send is
+10–30 ms. Record mode, clap-tested on the C615 and its microphone, was in
+sync (sound 0–35 ms late) and needs nothing.
+
+**Open:** one recording since the fix, so the offset's repeatability
+across recordings rests on the mechanism, not a measurement. All of it
+used the C615 and a synthetic instrument, not the ELP or the
+instruments' cameras; record mode's sync over a full session on the
+clinic hardware is still to test (a `Recorder` session, claps found in
+the audio, frames either side of each read by eye).
+
+---

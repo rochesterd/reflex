@@ -141,11 +141,20 @@ vendor\unitycapture\UnityCaptureFilter64.dll
 vendor\unitycapture\NOTICE.txt
 ```
 
-Fetch the DLL from
-https://github.com/schellingb/UnityCapture/raw/master/Install/UnityCaptureFilter64.dll
-(the `Install/` folder of that repository), and write `NOTICE.txt` naming
-the source and the MIT licence -- the filter is redistributed unmodified,
-and MIT asks for attribution. `vendor/` is gitignored, so this is a
+Both are built, not downloaded: upstream's DLL stamps frames with a frame
+count, which put the picture a different distance from Panopto's sound in
+every recording (DECISIONS.md 2026-12-17). Install Visual Studio 2022
+Build Tools with just the compiler and a Windows SDK (elevated, ~3-4 GB):
+
+```
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.22621"
+```
+
+then run `packaging\unitycapture\build_filter.ps1`. It clones upstream at
+a pinned commit, applies `stream_time.patch`, builds, and writes both
+files, `NOTICE.txt` saying the filter is modified (MIT asks for the
+notice). Close every app that lists cameras first: a registered filter
+is held open by any of them. `vendor/` is gitignored, so this is a
 per-build-machine step like the IDS installer in section 3.
 
 The camera appears to browsers as **"Unity Video Capture"**; `app.py`'s
@@ -154,12 +163,12 @@ student picks in Panopto Capture. `pyvirtualcam` also drives the OBS
 Virtual Camera if one happens to be registered, but nothing here needs
 it. A record-mode kiosk carries the filter unused.
 
-Unverified on a clinic machine: that Edge's `getUserMedia` takes the
-filter and Panopto Capture records from it at the size sent. Register it
-(`regsvr32 UnityCaptureFilter64.dll`, elevated), run `app.py --synthetic`
-with streaming on, open Panopto Capture in Edge, and look for the
-synthetic feed with its burned-in counter. `test_virtual_camera.py`'s
-real-driver test also stops skipping once a filter is registered.
+Panopto's Windows recorder takes the filter, with sound and picture in
+step (DECISIONS.md 2026-12-17); Panopto Capture in Edge is unverified.
+To check a build: register it (`regsvr32 UnityCaptureFilter64.dll`,
+elevated), run `app.py --synthetic` with streaming on, and look for the
+feed in Panopto. `test_virtual_camera.py`'s real-driver test also stops
+skipping once a filter is registered.
 
 The three lazily-imported dependencies (`pyvirtualcam`, `sounddevice`,
 `boto3`) are named in both `.spec` files' `hiddenimports` so the static

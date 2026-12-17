@@ -12,3 +12,9 @@
 # form makes the checked-out bytes identical on every machine regardless of
 # local git config, which is what the catalogue needs. See DECISIONS.md.
 *.inf text eol=crlf
+
+# packaging/unitycapture/stream_time.patch is applied to upstream Unity
+# Capture, whose source has CRLF lines while a patch's own header lines are
+# LF. Any end-of-line conversion breaks `git apply` in build_filter.ps1, so
+# the file is stored byte-for-byte.
+*.patch -text
